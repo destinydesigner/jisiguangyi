@@ -144,6 +144,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                         break
                     await asyncio.sleep(0.05)
                 self.assertEqual(status.structuredContent["delivery"], "delivered")
+                self.assertIsNotNone(status.structuredContent["created_at"])
+                self.assertIsNotNone(status.structuredContent["delivered_at"])
+                self.assertIsNone(status.structuredContent["replied_at"])
             self.assertEqual(receiver.events[0][0]["id"], request_id)
             self.assertEqual(receiver.events[0][1], request_id)
             self.assertNotIn("endpoint", receiver.events[0][0]["data"])
@@ -170,6 +173,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 result = await mcp.call_tool("get_response", {"request_id": request_id})
                 self.assertEqual(result.structuredContent["review"], "responded")
                 self.assertEqual(result.structuredContent["response"], malicious)
+                self.assertEqual(result.structuredContent["created_at"], status.structuredContent["created_at"])
+                self.assertEqual(result.structuredContent["delivered_at"], status.structuredContent["delivered_at"])
+                self.assertIsNotNone(result.structuredContent["replied_at"])
                 self.assertFalse(result.structuredContent["grants_authorization"])
 
     async def test_rate_limit_body_limit_and_storage_failure(self):

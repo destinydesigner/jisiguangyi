@@ -1,0 +1,107 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+
+python=.venv/bin/python
+token_file=.dev/agent-token
+session=jisiguangyi-dev
+
+load_token() {
+    if [ ! -f "$token_file" ] || [ -L "$token_file" ]; then
+        echo "Run ./dev init first." >&2
+        exit 1
+    fi
+    IFS= read -r JISIGUANGYI_AGENT_A_TOKEN < "$token_file"
+    export JISIGUANGYI_AGENT_A_TOKEN
+}
+
+case "${1:-start}" in
+    init)
+        if [ ! -x "$python" ]; then
+            python3.12 -m venv .venv
+        fi
+        "$python" -m pip install --require-hashes --only-binary=:all: -r requirements.lock -r build-requirements.lock
+        "$python" -m pip install --no-build-isolation --no-deps -e .
+        (
+            umask 077
+            if [ -L .dev ] || [ -L "$token_file" ]; then
+                echo "Developer state must use local files, not symlinks." >&2
+                exit 1
+            fi
+            mkdir -p .dev
+            chmod 700 .dev
+            if [ ! -e "$token_file" ]; then
+                "$python" -c 'from pathlib import Path; from secrets import token_urlsafe; Path(".dev/agent-token").open("x").write(token_urlsafe(32) + "\n")'
+            fi
+            chmod 600 "$token_file"
+            if [ ! -e .dev/config.toml ]; then
+                cp config.example.toml .dev/config.toml
+                chmod 600 .dev/config.toml
+            fi
+        )
+        ;;
+    start)
+        load_token
+        exec .venv/bin/jisiguangyi --config .dev/config.toml
+        ;;
+    up)
+        load_token
+        unset JISIGUANGYI_AGENT_A_TOKEN
+        exec zellij attach --create-background --force-run-commands --close-on-exit \
+            "$session" -- "$PWD/dev" start
+        ;;
+    down)
+        exec zellij kill-session "$session"
+        ;;
+    status)
+        load_token
+        "$python" -m jisiguangyi.admin --config .dev/config.toml path
+        exec "$python" - <<'PY'
+import asyncio
+import os
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+url = "http://127.0.0.1:8000/mcp"
+
+async def probe():
+    headers = {"Authorization": "Bearer " + os.environ["JISIGUANGYI_AGENT_A_TOKEN"]}
+    async with asyncio.timeout(3), httpx.AsyncClient(headers=headers, trust_env=False) as client:
+        async with streamable_http_client(url, http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                return (await session.initialize()).serverInfo.name
+
+try:
+    print(f"Running: {asyncio.run(probe())} at {url}")
+except (TimeoutError, ExceptionGroup):
+    raise SystemExit(f"Unavailable: MCP handshake failed at {url}")
+PY
+        ;;
+    admin)
+        shift
+        exec "$python" -m jisiguangyi.admin --config .dev/config.toml "$@"
+        ;;
+    register)
+        codex mcp add jisiguangyi-dev --url http://127.0.0.1:8000/mcp \
+            --bearer-token-env-var JISIGUANGYI_AGENT_A_TOKEN
+        ;;
+    headers)
+        load_token
+        exec "$python" -c 'import json, os; print(json.dumps({"Authorization": "Bearer " + os.environ["JISIGUANGYI_AGENT_A_TOKEN"]}))'
+        ;;
+    codex)
+        shift
+        load_token
+        exec codex "$@"
+        ;;
+    test)
+        "$python" -m unittest discover -s tests/unit -v
+        exec "$python" -m unittest discover -s tests/integration -v
+        ;;
+    *)
+        echo "Usage: ./dev [init|start|up|down|status|admin|register|codex|test]" >&2
+        exit 2
+        ;;
+esac

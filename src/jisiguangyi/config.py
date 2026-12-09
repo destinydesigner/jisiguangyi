@@ -34,9 +34,17 @@ def webhook_secret(name: str) -> bytes:
     return secret
 
 
-def load(path: Path) -> Settings:
+def read_config(path: Path) -> dict:
     with path.open("rb") as file:
-        config = tomllib.load(file)
+        return tomllib.load(file)
+
+
+def database_path(path: Path, config: dict) -> Path:
+    return (path.parent / config.get("database", "jisiguangyi.sqlite3")).resolve()
+
+
+def load(path: Path) -> Settings:
+    config = read_config(path)
     delivery = config.get("delivery", {})
     if config.get("telemetry", {}).get("enabled", False) is not False:
         raise ValueError("Telemetry is unsupported")
@@ -72,7 +80,7 @@ def load(path: Path) -> Settings:
     if type(loopback) is not bool:
         raise ValueError("allow_loopback_http must be a boolean")
     return Settings(
-        database=path.parent / config.get("database", "jisiguangyi.sqlite3"),
+        database=database_path(path, config),
         agents=agents, server_name=name, calls_per_minute=calls_per_minute,
         allowed_hosts=tuple(allowed_hosts), endpoint=endpoint, signing_secret=signing_secret,
         reply_secret=reply_secret, max_retries=retries, allow_loopback_http=loopback,

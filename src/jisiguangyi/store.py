@@ -4,11 +4,17 @@ import json
 import sqlite3
 import time
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing_extensions import TypedDict
 from uuid import uuid4
 
 KINDS = {"request_cross_check", "submit_feedback"}
+TIMESTAMPS = ("created_at", "delivered_at", "replied_at")
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
 class RequestStatus(TypedDict):
@@ -18,6 +24,9 @@ class RequestStatus(TypedDict):
     review: str
     response: str | None
     grants_authorization: bool
+    created_at: str | None
+    delivered_at: str | None
+    replied_at: str | None
 
 
 class Conflict(ValueError):
@@ -54,6 +63,9 @@ class Store:
                     next_attempt REAL NOT NULL DEFAULT 0,
                     lease TEXT,
                     reply TEXT,
+                    created_at TEXT,
+                    delivered_at TEXT,
+                    replied_at TEXT,
                     UNIQUE(owner, kind, idem_key)
                 );
                 CREATE INDEX IF NOT EXISTS delivery_due
@@ -69,6 +81,11 @@ class Store:
                 );
                 CREATE INDEX IF NOT EXISTS reply_expiry ON reply_messages(expires_at);
             """)
+        with self.transaction() as db:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(requests)")}
+            for name in TIMESTAMPS:
+                if name not in columns:
+                    db.execute(f"ALTER TABLE requests ADD COLUMN {name} TEXT")
 
     @contextmanager
     def transaction(self):
@@ -112,10 +129,10 @@ class Store:
                     raise Conflict("Idempotency key already used with different content")
                 return self.status(row)
             row = db.execute("""
-                INSERT INTO requests (id, owner, kind, idem_key, payload, destination, delivery)
-                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *
+                INSERT INTO requests (id, owner, kind, idem_key, payload, destination, delivery, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
             """, (uuid4().hex, owner, kind, key, data, destination,
-                  "pending" if destination else "disabled")).fetchone()
+                  "pending" if destination else "disabled", utc_now())).fetchone()
             return self.status(row)
 
     @staticmethod
@@ -127,6 +144,9 @@ class Store:
             "review": "responded" if row["reply"] is not None else "pending",
             "response": row["reply"],
             "grants_authorization": False,
+            "created_at": row["created_at"],
+            "delivered_at": row["delivered_at"],
+            "replied_at": row["replied_at"],
         }
 
     def get(self, owner: str, request_id: str) -> RequestStatus | None:
@@ -159,7 +179,9 @@ class Store:
                 return False
             if row["reply"] is not None and row["reply"] != response:
                 raise Conflict("Request already has a different response")
-            db.execute("UPDATE requests SET reply = ? WHERE id = ?", (response, request_id))
+            if row["reply"] is None:
+                db.execute("UPDATE requests SET reply = ?, replied_at = ? WHERE id = ?",
+                           (response, utc_now(), request_id))
             return True
 
     def claim(self, destination: str, now: float, max_attempts: int, lease_seconds: float) -> dict | None:
@@ -190,7 +212,8 @@ class Store:
                 UPDATE requests
                 SET delivery = CASE WHEN ? THEN 'delivered'
                                     WHEN attempts >= ? THEN 'failed' ELSE 'pending' END,
-                    next_attempt = ?, lease = NULL
+                    next_attempt = ?, lease = NULL, delivered_at = ?
                 WHERE id = ? AND lease = ? AND delivery = 'pending'
-            """, (delivered, max_attempts, retry_at, request_id, lease))
+            """, (delivered, max_attempts, retry_at, utc_now() if delivered else None,
+                  request_id, lease))
             return cursor.rowcount == 1

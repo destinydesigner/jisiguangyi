@@ -1,6 +1,8 @@
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 from jisiguangyi.store import Conflict, RateLimited, Store
@@ -29,6 +31,30 @@ class StoreTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=4) as pool:
             ids = list(pool.map(lambda _: self.submit()["request_id"], range(16)))
         self.assertEqual(len(set(ids)), 1)
+
+    def test_migration_preserves_existing_request_and_unknown_times(self):
+        legacy = self.path.parent / "legacy.sqlite3"
+        with closing(sqlite3.connect(legacy)) as db, db:
+            db.executescript("""
+                CREATE TABLE requests (
+                    id TEXT PRIMARY KEY, owner TEXT, kind TEXT, idem_key TEXT, payload TEXT,
+                    destination TEXT, delivery TEXT, attempts INTEGER DEFAULT 0,
+                    next_attempt REAL DEFAULT 0, lease TEXT, reply TEXT,
+                    UNIQUE (owner, kind, idem_key)
+                );
+                INSERT INTO requests (id, owner, kind, idem_key, payload, delivery, reply)
+                VALUES ('legacy', 'a', 'submit_feedback', 'old', '{"summary":"Old"}', 'delivered', 'Old reply');
+            """)
+        store = Store(legacy)
+        self.assertEqual(store.get("a", "legacy"), {
+            "request_id": "legacy", "persistence": "stored", "delivery": "delivered",
+            "review": "responded", "response": "Old reply", "grants_authorization": False,
+            "created_at": None, "delivered_at": None, "replied_at": None,
+        })
+        new = Store(legacy).submit("a", "submit_feedback", "new", {"summary": "New"})
+        self.assertTrue(new["created_at"].endswith("+00:00"))
+        self.assertIsNone(new["delivered_at"])
+        self.assertIsNone(new["replied_at"])
 
     def test_reject_endpoint_as_payload_field(self):
         with self.assertRaises(ValueError):
@@ -67,8 +93,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(pending["delivery"], "pending")
         self.assertEqual(pending["response"], response)
         self.assertFalse(pending["grants_authorization"])
+        self.assertIsNone(pending["delivered_at"])
+        self.assertIsNotNone(pending["replied_at"])
         self.assertTrue(self.store.finish(request_id, attempt["lease"], True, 2, 0))
-        self.assertEqual(self.store.get("a", request_id)["delivery"], "delivered")
+        delivered = self.store.get("a", request_id)
+        self.assertEqual(delivered["delivery"], "delivered")
+        self.assertIsNotNone(delivered["delivered_at"])
+        self.assertEqual(delivered["replied_at"], pending["replied_at"])
 
     def test_destination_change_does_not_redirect_queued_request(self):
         request_id = self.submit("original")["request_id"]
