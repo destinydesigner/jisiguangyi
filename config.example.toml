@@ -1,0 +1,18 @@
+server_name = "collective_review"
+database = "jisiguangyi.sqlite3"
+calls_per_minute = 60
+allowed_hosts = ["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*"]
+
+[agents]
+agent_a = "JISIGUANGYI_AGENT_A_TOKEN"
+# agent_b = "JISIGUANGYI_AGENT_B_TOKEN"
+
+[delivery]
+# endpoint = "https://management.example.com/feedback"
+signing_secret_env = "JISIGUANGYI_WEBHOOK_SECRET"
+reply_secret_env = "JISIGUANGYI_REPLY_SECRET"
+max_retries = 5
+allow_loopback_http = false
+
+[telemetry]
+enabled = false

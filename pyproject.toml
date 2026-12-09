@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jisiguangyi"
+version = "0.1.0rc1"
+description = "An independent review and feedback channel for AI agents"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "mcp==1.30.0",
+    "standardwebhooks==1.4.2",
+    "pydantic==2.14.4",
+    "starlette==1.10.0",
+    "typing-extensions==4.16.0",
+    "uvicorn==0.56.0",
+]
+
+[project.scripts]
+jisiguangyi = "jisiguangyi.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.sqlite3*
+dist/
+build/
+*.egg-info/
+config.toml
+.mcp.json
